@@ -8,7 +8,7 @@ CREATE TABLE public.profiles (
   id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   email TEXT NOT NULL UNIQUE,
-  role TEXT NOT NULL CHECK (role IN ('teacher', 'admin')) DEFAULT 'teacher',
+  role TEXT NOT NULL CHECK (role IN ('teacher', 'student', 'admin')) DEFAULT 'student',
   department TEXT DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -59,11 +59,11 @@ CREATE POLICY "Admins can read all profiles" ON public.profiles
     EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'admin')
   );
 
--- คุณครูแจ้งปัญหาได้ และดูรายการที่ตัวเองแจ้งได้ ส่วน Admin ดูได้ทั้งหมด
-CREATE POLICY "Teachers can insert tickets" ON public.tickets
+-- คุณครูและนักเรียนแจ้งปัญหาได้ และดูรายการที่ตัวเองแจ้งได้ ส่วน Admin ดูได้ทั้งหมด
+CREATE POLICY "Reporters can insert tickets" ON public.tickets
   FOR INSERT WITH CHECK (auth.uid() = reporter_id);
 
-CREATE POLICY "Teachers can view own tickets" ON public.tickets
+CREATE POLICY "Reporters can view own tickets" ON public.tickets
   FOR SELECT USING (auth.uid() = reporter_id);
 
 CREATE POLICY "Admins can view and update all tickets" ON public.tickets

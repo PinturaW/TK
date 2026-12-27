@@ -132,13 +132,14 @@ app.post('/api/auth/login', (req, res) => {
 });
 
 app.post('/api/auth/register', (req, res) => {
-  const { name, email, password, department } = req.body || {};
+  const { name, email, password, department, role } = req.body || {};
   if (!name || !email || !password) {
     return res.status(400).json({ error: 'กรุณากรอกชื่อ-นามสกุล อีเมล และรหัสผ่าน' });
   }
   if (password.length < 6) {
     return res.status(400).json({ error: 'รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร' });
   }
+  const cleanRole = role === 'student' ? 'student' : 'teacher';
   const cleanEmail = email.trim().toLowerCase();
   const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail);
   if (existing) {
@@ -146,7 +147,7 @@ app.post('/api/auth/register', (req, res) => {
   }
   const result = db
     .prepare('INSERT INTO users (name, email, password_hash, role, department) VALUES (?, ?, ?, ?, ?)')
-    .run(name.trim(), cleanEmail, hashPassword(password), 'teacher', (department || '').trim());
+    .run(name.trim(), cleanEmail, hashPassword(password), cleanRole, (department || '').trim());
 
   const user = db.prepare('SELECT id, name, email, role, department FROM users WHERE id = ?').get(result.lastInsertRowid);
   setSessionCookie(res, user);
@@ -196,6 +197,7 @@ app.get('/api/tickets', requireAuth, (req, res) => {
       t.*,
       u.name AS reporter_name,
       u.email AS reporter_email,
+      u.role AS reporter_role,
       u.department AS reporter_department
     FROM tickets t
     JOIN users u ON t.reporter_id = u.id
@@ -253,7 +255,7 @@ app.post('/api/tickets', requireAuth, upload.single('photo'), (req, res) => {
 
   const created = db
     .prepare(
-      `SELECT t.*, u.name AS reporter_name, u.email AS reporter_email, u.department AS reporter_department
+      `SELECT t.*, u.name AS reporter_name, u.email AS reporter_email, u.role AS reporter_role, u.department AS reporter_department
        FROM tickets t JOIN users u ON t.reporter_id = u.id WHERE t.id = ?`
     )
     .get(ticketId);
@@ -264,7 +266,7 @@ app.post('/api/tickets', requireAuth, upload.single('photo'), (req, res) => {
 app.get('/api/tickets/:id', requireAuth, (req, res) => {
   const ticket = db
     .prepare(
-      `SELECT t.*, u.name AS reporter_name, u.email AS reporter_email, u.department AS reporter_department
+      `SELECT t.*, u.name AS reporter_name, u.email AS reporter_email, u.role AS reporter_role, u.department AS reporter_department
        FROM tickets t JOIN users u ON t.reporter_id = u.id WHERE t.id = ?`
     )
     .get(req.params.id);
@@ -317,7 +319,7 @@ app.patch('/api/tickets/:id', requireAuth, requireAdmin, (req, res) => {
 
   const updated = db
     .prepare(
-      `SELECT t.*, u.name AS reporter_name, u.email AS reporter_email, u.department AS reporter_department
+      `SELECT t.*, u.name AS reporter_name, u.email AS reporter_email, u.role AS reporter_role, u.department AS reporter_department
        FROM tickets t JOIN users u ON t.reporter_id = u.id WHERE t.id = ?`
     )
     .get(existing.id);

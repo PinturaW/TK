@@ -90,6 +90,12 @@ $('demo-teacher').addEventListener('click', async () => {
   $('login-form').requestSubmit();
 });
 
+$('demo-student').addEventListener('click', async () => {
+  $('login-email').value = 'student@school.ac.th';
+  $('login-password').value = 'student1234';
+  $('login-form').requestSubmit();
+});
+
 $('demo-admin').addEventListener('click', async () => {
   $('login-email').value = 'admin@school.ac.th';
   $('login-password').value = 'admin1234';
@@ -104,6 +110,7 @@ $('register-form').addEventListener('submit', async (e) => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        role: $('reg-role').value,
         name: $('reg-name').value,
         department: $('reg-dept').value,
         email: $('reg-email').value,
@@ -132,10 +139,13 @@ function onLoggedIn(user) {
   $('app-section').classList.remove('hidden');
 
   $('nav-user-name').textContent = user.name;
-  $('nav-user-role').textContent =
+  const roleLabel =
     user.role === 'admin'
       ? `ผู้ดูแลระบบ (Admin) • ${user.department || 'ฝ่ายไอที'}`
-      : `คุณครู • ${user.department || 'บุคลากร'}`;
+      : user.role === 'student'
+        ? `นักเรียน • ${user.department || 'ผู้แจ้ง'}`
+        : `คุณครู • ${user.department || 'บุคลากร'}`;
+  $('nav-user-role').textContent = roleLabel;
 
   buildRoleTabs();
   switchTab(user.role === 'admin' ? 'admin' : 'report');
@@ -346,7 +356,7 @@ function renderAdminStats(stats) {
     { label: 'รอดำเนินการ', val: getCount('รอดำเนินการ'), cls: 'bg-amber-50 border-amber-200 text-amber-900' },
     { label: 'กำลังดำเนินการ', val: getCount('กำลังดำเนินการ'), cls: 'bg-sky-50 border-sky-200 text-sky-900' },
     { label: 'เสร็จสิ้น', val: getCount('เสร็จสิ้น'), cls: 'bg-emerald-50 border-emerald-200 text-emerald-900' },
-    { label: 'คุณครูที่แจ้ง (คน)', val: stats.reporterCount, cls: 'bg-purple-50 border-purple-200 text-purple-900' },
+    { label: 'ผู้แจ้งทั้งหมด (คน)', val: stats.reporterCount, cls: 'bg-purple-50 border-purple-200 text-purple-900' },
   ];
 
   $('admin-stats-cards').innerHTML = cards
@@ -379,7 +389,12 @@ function renderAdminTable(tickets) {
         <div class="text-xs text-slate-400 mt-0.5">${escapeHtml(t.created_at)}</div>
       </td>
       <td class="py-3.5 px-4 align-top">
-        <div class="font-semibold text-slate-900">${escapeHtml(t.reporter_name)}</div>
+        <div class="font-semibold text-slate-900 flex items-center gap-1.5 flex-wrap">
+          <span>${escapeHtml(t.reporter_name)}</span>
+          <span class="px-1.5 py-0.5 text-[10px] rounded font-medium ${t.reporter_role === 'student' ? 'bg-sky-100 text-sky-800' : t.reporter_role === 'admin' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}">
+            ${t.reporter_role === 'student' ? 'นักเรียน' : t.reporter_role === 'admin' ? 'Admin' : 'คุณครู'}
+          </span>
+        </div>
         <div class="text-xs text-slate-500">${escapeHtml(t.reporter_department || t.reporter_email)}</div>
       </td>
       <td class="py-3.5 px-4 align-top">

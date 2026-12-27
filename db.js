@@ -15,7 +15,7 @@ db.exec(`
     name TEXT NOT NULL,
     email TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
-    role TEXT NOT NULL CHECK(role IN ('teacher', 'admin')) DEFAULT 'teacher',
+    role TEXT NOT NULL CHECK(role IN ('teacher', 'student', 'admin')) DEFAULT 'teacher',
     department TEXT DEFAULT '',
     created_at TEXT DEFAULT (datetime('now', 'localtime'))
   );
@@ -91,11 +91,11 @@ if (userCount === 0) {
     'กลุ่มสาระฯ วิทยาศาสตร์'
   );
   const t2Res = insertUser.run(
-    'ครูสมชาย รักเรียน',
-    'somchai@school.ac.th',
-    hashPassword('teacher1234'),
-    'teacher',
-    'กลุ่มสาระฯ คณิตศาสตร์'
+    'ด.ช.นนทพัทธ์ เรียนดี',
+    'student@school.ac.th',
+    hashPassword('student1234'),
+    'student',
+    'ม.4/1'
   );
 
   const insertTicket = db.prepare(`
