@@ -502,6 +502,12 @@ $('admin-update-form').addEventListener('submit', async (e) => {
 
 // Check existing session on page load
 (async function init() {
+  const params = new URLSearchParams(window.location.search);
+  const authError = params.get('auth_error');
+  if (authError) {
+    showAuthError(authError);
+    window.history.replaceState({}, '', '/');
+  }
   try {
     const { user } = await api('/api/auth/me');
     onLoggedIn(user);

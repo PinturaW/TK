@@ -3,7 +3,7 @@ const multer = require('multer');
 const crypto = require('node:crypto');
 const path = require('node:path');
 const fs = require('node:fs');
-const { db, hashPassword, verifyPassword } = require('./db');
+const db = require('./db');
 const { sendNewTicketNotification } = require('./mailer');
 
 const app = express();
@@ -16,7 +16,6 @@ if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
 
-// Multer config for image uploads
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, uploadsDir),
   filename: (req, file, cb) => {
@@ -27,7 +26,7 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
+  limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     if (file.mimetype.startsWith('image/')) {
       cb(null, true);
@@ -80,28 +79,37 @@ function setSessionCookie(res, user) {
   const token = signToken({
     id: user.id,
     role: user.role,
-    exp: Date.now() + 7 * 24 * 60 * 60 * 1000, // 7 days
+    exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
   });
+  const secureFlag = process.env.VERCEL ? '; Secure' : '';
   res.setHeader(
     'Set-Cookie',
-    `sf_session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${7 * 24 * 60 * 60}`
+    `sf_session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax${secureFlag}; Max-Age=${7 * 24 * 60 * 60}`
   );
 }
 
+function getBaseUrl(req) {
+  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
+  const host = req.headers['x-forwarded-host'] || req.headers.host;
+  return `${proto}://${host}`;
+}
+
+const asyncHandler = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
 // --- Auth Middleware ---
-function requireAuth(req, res, next) {
+const requireAuth = asyncHandler(async (req, res, next) => {
   const cookies = parseCookies(req.headers.cookie);
   const payload = verifyToken(cookies.sf_session);
   if (!payload) {
     return res.status(401).json({ error: 'กรุณาเข้าสู่ระบบก่อนใช้งาน' });
   }
-  const user = db.prepare('SELECT id, name, email, role, department, created_at FROM users WHERE id = ?').get(payload.id);
+  const user = await db.findUserById(payload.id);
   if (!user) {
     return res.status(401).json({ error: 'ไม่พบข้อมูลผู้ใช้งาน' });
   }
   req.user = user;
   next();
-}
+});
 
 function requireAdmin(req, res, next) {
   if (req.user.role !== 'admin') {
@@ -111,49 +119,134 @@ function requireAdmin(req, res, next) {
 }
 
 // --- Auth Routes ---
-app.post('/api/auth/login', (req, res) => {
-  const { email, password } = req.body || {};
-  if (!email || !password) {
-    return res.status(400).json({ error: 'กรุณากรอกอีเมลและรหัสผ่าน' });
+app.post(
+  '/api/auth/login',
+  asyncHandler(async (req, res) => {
+    const { email, password } = req.body || {};
+    if (!email || !password) {
+      return res.status(400).json({ error: 'กรุณากรอกอีเมลและรหัสผ่าน' });
+    }
+    const user = await db.findUserByEmail(email);
+    if (!user || !db.verifyPassword(password, user.password_hash)) {
+      return res.status(401).json({ error: 'อีเมลหรือรหัสผ่านไม่ถูกต้อง' });
+    }
+    setSessionCookie(res, user);
+    res.json({
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        department: user.department,
+      },
+    });
+  })
+);
+
+app.post(
+  '/api/auth/register',
+  asyncHandler(async (req, res) => {
+    const { name, email, password, department, role } = req.body || {};
+    if (!name || !email || !password) {
+      return res.status(400).json({ error: 'กรุณากรอกชื่อ-นามสกุล อีเมล และรหัสผ่าน' });
+    }
+    if (password.length < 6) {
+      return res.status(400).json({ error: 'รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร' });
+    }
+    const cleanRole = role === 'student' ? 'student' : 'teacher';
+    const existing = await db.findUserByEmail(email);
+    if (existing) {
+      return res.status(409).json({ error: 'อีเมลนี้ถูกใช้งานแล้ว' });
+    }
+    const user = await db.createUser({
+      name,
+      email,
+      passwordHash: db.hashPassword(password),
+      role: cleanRole,
+      department: department || '',
+    });
+    setSessionCookie(res, user);
+    res.status(201).json({ user });
+  })
+);
+
+// --- Google OAuth 2.0 ---
+app.get('/api/auth/google', (req, res) => {
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  if (!clientId || !clientSecret) {
+    const msg = encodeURIComponent('ยังไม่ได้ตั้งค่า GOOGLE_CLIENT_ID และ GOOGLE_CLIENT_SECRET ในระบบ');
+    return res.redirect(`/?auth_error=${msg}`);
   }
-  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email.trim().toLowerCase());
-  if (!user || !verifyPassword(password, user.password_hash)) {
-    return res.status(401).json({ error: 'อีเมลหรือรหัสผ่านไม่ถูกต้อง' });
-  }
-  setSessionCookie(res, user);
-  res.json({
-    user: {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      role: user.role,
-      department: user.department,
-    },
+  const redirectUri = `${getBaseUrl(req)}/api/auth/google/callback`;
+  const params = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    scope: 'openid email profile',
+    prompt: 'select_account',
   });
+  res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
 });
 
-app.post('/api/auth/register', (req, res) => {
-  const { name, email, password, department, role } = req.body || {};
-  if (!name || !email || !password) {
-    return res.status(400).json({ error: 'กรุณากรอกชื่อ-นามสกุล อีเมล และรหัสผ่าน' });
-  }
-  if (password.length < 6) {
-    return res.status(400).json({ error: 'รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร' });
-  }
-  const cleanRole = role === 'student' ? 'student' : 'teacher';
-  const cleanEmail = email.trim().toLowerCase();
-  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail);
-  if (existing) {
-    return res.status(409).json({ error: 'อีเมลนี้ถูกใช้งานแล้ว' });
-  }
-  const result = db
-    .prepare('INSERT INTO users (name, email, password_hash, role, department) VALUES (?, ?, ?, ?, ?)')
-    .run(name.trim(), cleanEmail, hashPassword(password), cleanRole, (department || '').trim());
+app.get(
+  '/api/auth/google/callback',
+  asyncHandler(async (req, res) => {
+    const { code, error } = req.query;
+    if (error || !code) {
+      return res.redirect(`/?auth_error=${encodeURIComponent('ยกเลิกการเข้าสู่ระบบด้วย Google')}`);
+    }
 
-  const user = db.prepare('SELECT id, name, email, role, department FROM users WHERE id = ?').get(result.lastInsertRowid);
-  setSessionCookie(res, user);
-  res.status(201).json({ user });
-});
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+    const redirectUri = `${getBaseUrl(req)}/api/auth/google/callback`;
+
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code',
+      }),
+    });
+
+    const tokenData = await tokenRes.json();
+    if (!tokenRes.ok || !tokenData.access_token) {
+      return res.redirect(`/?auth_error=${encodeURIComponent('ไม่สามารถยืนยันตัวตนกับ Google ได้')}`);
+    }
+
+    const profileRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` },
+    });
+    const profile = await profileRes.json();
+    if (!profile.email) {
+      return res.redirect(`/?auth_error=${encodeURIComponent('ไม่พบอีเมลจากบัญชี Google')}`);
+    }
+
+    const adminList = (process.env.ADMIN_EMAILS || process.env.ADMIN_NOTIFY_EMAIL || '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+
+    let user = await db.findUserByEmail(profile.email);
+    if (!user) {
+      const assignedRole = adminList.includes(profile.email.toLowerCase()) ? 'admin' : 'student';
+      user = await db.createUser({
+        name: profile.name || profile.email.split('@')[0],
+        email: profile.email,
+        passwordHash: '',
+        role: assignedRole,
+        department: 'Google Account',
+      });
+    }
+
+    setSessionCookie(res, user);
+    res.redirect('/');
+  })
+);
 
 app.post('/api/auth/logout', (req, res) => {
   res.setHeader('Set-Cookie', 'sf_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');
@@ -165,200 +258,104 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
 });
 
 // --- Ticket Routes ---
-app.get('/api/tickets', requireAuth, (req, res) => {
-  const { status, building, category, search } = req.query;
-  const conditions = [];
-  const params = [];
+app.get(
+  '/api/tickets',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const { status, building, category, search } = req.query;
+    const tickets = await db.listTickets({ user: req.user, status, building, category, search });
+    res.json({ tickets });
+  })
+);
 
-  if (req.user.role !== 'admin') {
-    conditions.push('t.reporter_id = ?');
-    params.push(req.user.id);
-  }
-  if (status && status !== 'ทั้งหมด') {
-    conditions.push('t.status = ?');
-    params.push(status);
-  }
-  if (building && building !== 'ทั้งหมด') {
-    conditions.push('t.building = ?');
-    params.push(building);
-  }
-  if (category && category !== 'ทั้งหมด') {
-    conditions.push('t.category = ?');
-    params.push(category);
-  }
-  if (search && search.trim()) {
-    const q = `%${search.trim()}%`;
-    conditions.push('(t.ticket_code LIKE ? OR t.title LIKE ? OR t.room_number LIKE ? OR u.name LIKE ? OR t.building LIKE ?)');
-    params.push(q, q, q, q, q);
-  }
+app.post(
+  '/api/tickets',
+  requireAuth,
+  upload.single('photo'),
+  asyncHandler(async (req, res) => {
+    const { category, building, floor, room_number, title, description } = req.body || {};
+    if (!category || !building || !room_number || !title || !description) {
+      return res.status(400).json({
+        error: 'กรุณากรอกข้อมูลให้ครบถ้วน (ประเภทปัญหา, อาคาร, เลขห้อง, หัวข้อ และรายละเอียด)',
+      });
+    }
 
-  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-  const sql = `
-    SELECT
-      t.*,
-      u.name AS reporter_name,
-      u.email AS reporter_email,
-      u.role AS reporter_role,
-      u.department AS reporter_department
-    FROM tickets t
-    JOIN users u ON t.reporter_id = u.id
-    ${whereClause}
-    ORDER BY t.created_at DESC, t.id DESC
-  `;
-  const tickets = db.prepare(sql).all(...params);
-  res.json({ tickets });
-});
-
-app.post('/api/tickets', requireAuth, upload.single('photo'), async (req, res) => {
-  const { category, building, floor, room_number, title, description, urgency } = req.body || {};
-  if (!category || !building || !room_number || !title || !description) {
-    return res.status(400).json({
-      error: 'กรุณากรอกข้อมูลให้ครบถ้วน (ประเภทปัญหา, อาคาร, เลขห้อง, หัวข้อ และรายละเอียด)',
+    const photoUrl = req.file ? `/uploads/${req.file.filename}` : '';
+    const created = await db.createTicket({
+      reporterId: req.user.id,
+      category: category.trim(),
+      building: building.trim(),
+      floor: (floor || '').trim(),
+      roomNumber: room_number.trim(),
+      title: title.trim(),
+      description: description.trim(),
+      photoUrl,
     });
-  }
 
-  const validUrgencies = ['ปกติ', 'ด่วน', 'ด่วนมาก'];
-  const cleanUrgency = validUrgencies.includes(urgency) ? urgency : 'ปกติ';
-  const photoUrl = req.file ? `/uploads/${req.file.filename}` : '';
+    try {
+      const adminEmails = await db.getAdminEmails();
+      await sendNewTicketNotification(created, adminEmails);
+    } catch (mailErr) {
+      console.error('[Mailer] Failed to send notification:', mailErr.message);
+    }
 
-  const year = new Date().getFullYear();
-  const nextNum = (db.prepare('SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM tickets').get().next_id)
-    .toString()
-    .padStart(4, '0');
-  const ticketCode = `SF-${year}-${nextNum}`;
+    res.status(201).json({ ticket: created });
+  })
+);
 
-  const result = db
-    .prepare(
-      `INSERT INTO tickets (ticket_code, reporter_id, category, building, floor, room_number, title, description, urgency, photo_url)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
-      ticketCode,
-      req.user.id,
-      category.trim(),
-      building.trim(),
-      (floor || '').trim(),
-      room_number.trim(),
-      title.trim(),
-      description.trim(),
-      cleanUrgency,
-      photoUrl
-    );
+app.get(
+  '/api/tickets/:id',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const data = await db.getTicketWithLogs(req.params.id);
+    if (!data) {
+      return res.status(404).json({ error: 'ไม่พบรายการแจ้งซ่อมนี้' });
+    }
+    if (req.user.role !== 'admin' && data.ticket.reporter_id !== req.user.id) {
+      return res.status(403).json({ error: 'ไม่มีสิทธิ์เข้าถึงรายการนี้' });
+    }
+    res.json(data);
+  })
+);
 
-  const ticketId = result.lastInsertRowid;
-  db.prepare('INSERT INTO ticket_logs (ticket_id, actor_id, old_status, new_status, note) VALUES (?, ?, ?, ?, ?)').run(
-    ticketId,
-    req.user.id,
-    '',
-    'รอดำเนินการ',
-    'แจ้งปัญหาใหม่เข้าระบบ'
-  );
+app.patch(
+  '/api/tickets/:id',
+  requireAuth,
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const { status, admin_note, assigned_to } = req.body || {};
+    const validStatuses = ['รอดำเนินการ', 'กำลังดำเนินการ', 'เสร็จสิ้น', 'ไม่สามารถดำเนินการได้'];
+    const cleanStatus = status && validStatuses.includes(status) ? status : undefined;
 
-  const created = db
-    .prepare(
-      `SELECT t.*, u.name AS reporter_name, u.email AS reporter_email, u.role AS reporter_role, u.department AS reporter_department
-       FROM tickets t JOIN users u ON t.reporter_id = u.id WHERE t.id = ?`
-    )
-    .get(ticketId);
+    const updated = await db.updateTicket({
+      id: req.params.id,
+      actorId: req.user.id,
+      status: cleanStatus,
+      adminNote: admin_note,
+      assignedTo: assigned_to,
+    });
 
-  // Send email notification (await before responding so Vercel serverless doesn't cut off early)
-  try {
-    const adminEmails = db.prepare("SELECT email FROM users WHERE role = 'admin'").all().map((r) => r.email);
-    await sendNewTicketNotification(created, adminEmails);
-  } catch (mailErr) {
-    console.error('[Mailer] Failed to send notification:', mailErr.message);
-  }
+    if (!updated) {
+      return res.status(404).json({ error: 'ไม่พบรายการแจ้งซ่อมนี้' });
+    }
+    res.json({ ticket: updated });
+  })
+);
 
-  res.status(201).json({ ticket: created });
-});
+app.get(
+  '/api/admin/stats',
+  requireAuth,
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const stats = await db.getAdminStats();
+    res.json(stats);
+  })
+);
 
-app.get('/api/tickets/:id', requireAuth, (req, res) => {
-  const ticket = db
-    .prepare(
-      `SELECT t.*, u.name AS reporter_name, u.email AS reporter_email, u.role AS reporter_role, u.department AS reporter_department
-       FROM tickets t JOIN users u ON t.reporter_id = u.id WHERE t.id = ?`
-    )
-    .get(req.params.id);
-
-  if (!ticket) {
-    return res.status(404).json({ error: 'ไม่พบรายการแจ้งซ่อมนี้' });
-  }
-  if (req.user.role !== 'admin' && ticket.reporter_id !== req.user.id) {
-    return res.status(403).json({ error: 'ไม่มีสิทธิ์เข้าถึงรายการนี้' });
-  }
-
-  const logs = db
-    .prepare(
-      `SELECT l.*, u.name AS actor_name, u.role AS actor_role
-       FROM ticket_logs l JOIN users u ON l.actor_id = u.id
-       WHERE l.ticket_id = ? ORDER BY l.created_at ASC, l.id ASC`
-    )
-    .all(ticket.id);
-
-  res.json({ ticket, logs });
-});
-
-app.patch('/api/tickets/:id', requireAuth, requireAdmin, (req, res) => {
-  const { status, admin_note, assigned_to } = req.body || {};
-  const existing = db.prepare('SELECT * FROM tickets WHERE id = ?').get(req.params.id);
-  if (!existing) {
-    return res.status(404).json({ error: 'ไม่พบรายการแจ้งซ่อมนี้' });
-  }
-
-  const validStatuses = ['รอดำเนินการ', 'กำลังดำเนินการ', 'เสร็จสิ้น', 'ไม่สามารถดำเนินการได้'];
-  const nextStatus = status && validStatuses.includes(status) ? status : existing.status;
-  const nextNote = admin_note !== undefined ? admin_note.trim() : existing.admin_note;
-  const nextAssigned = assigned_to !== undefined ? assigned_to.trim() : existing.assigned_to;
-
-  db.prepare(
-    `UPDATE tickets
-     SET status = ?, admin_note = ?, assigned_to = ?, updated_at = datetime('now', 'localtime')
-     WHERE id = ?`
-  ).run(nextStatus, nextNote, nextAssigned, existing.id);
-
-  if (nextStatus !== existing.status || nextNote !== existing.admin_note) {
-    db.prepare('INSERT INTO ticket_logs (ticket_id, actor_id, old_status, new_status, note) VALUES (?, ?, ?, ?, ?)').run(
-      existing.id,
-      req.user.id,
-      existing.status,
-      nextStatus,
-      nextNote || `เปลี่ยนสถานะเป็น ${nextStatus}`
-    );
-  }
-
-  const updated = db
-    .prepare(
-      `SELECT t.*, u.name AS reporter_name, u.email AS reporter_email, u.role AS reporter_role, u.department AS reporter_department
-       FROM tickets t JOIN users u ON t.reporter_id = u.id WHERE t.id = ?`
-    )
-    .get(existing.id);
-
-  res.json({ ticket: updated });
-});
-
-// --- Admin Stats Route ---
-app.get('/api/admin/stats', requireAuth, requireAdmin, (req, res) => {
-  const total = db.prepare('SELECT COUNT(*) AS count FROM tickets').get().count;
-  const byStatus = db.prepare('SELECT status, COUNT(*) AS count FROM tickets GROUP BY status').all();
-  const byBuilding = db.prepare('SELECT building, COUNT(*) AS count FROM tickets GROUP BY building ORDER BY count DESC').all();
-  const byCategory = db.prepare('SELECT category, COUNT(*) AS count FROM tickets GROUP BY category ORDER BY count DESC').all();
-  const reporterCount = db.prepare('SELECT COUNT(DISTINCT reporter_id) AS count FROM tickets').get().count;
-
-  res.json({
-    total,
-    reporterCount,
-    byStatus,
-    byBuilding,
-    byCategory,
-  });
-});
-
-// Error handler for multer / JSON
+// Error handler
 app.use((err, req, res, next) => {
-  if (err) {
-    return res.status(400).json({ error: err.message || 'เกิดข้อผิดพลาดในการส่งข้อมูล' });
-  }
-  next();
+  console.error('[Server Error]', err);
+  res.status(err.status || 500).json({ error: err.message || 'เกิดข้อผิดพลาดภายในเซิร์ฟเวอร์' });
 });
 
 if (require.main === module) {
