@@ -2,7 +2,8 @@ const { DatabaseSync } = require('node:sqlite');
 const crypto = require('node:crypto');
 const path = require('node:path');
 
-const dbPath = path.join(__dirname, 'school_fondue.db');
+const isVercel = Boolean(process.env.VERCEL);
+const dbPath = isVercel ? '/tmp/school_fondue.db' : path.join(__dirname, 'school_fondue.db');
 const db = new DatabaseSync(dbPath);
 
 // Enable WAL mode & foreign keys
