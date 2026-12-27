@@ -389,12 +389,7 @@ function renderAdminTable(tickets) {
         <div class="text-xs text-slate-400 mt-0.5">${escapeHtml(t.created_at)}</div>
       </td>
       <td class="py-3.5 px-4 align-top">
-        <div class="font-semibold text-slate-900 flex items-center gap-1.5 flex-wrap">
-          <span>${escapeHtml(t.reporter_name)}</span>
-          <span class="px-1.5 py-0.5 text-[10px] rounded font-medium ${t.reporter_role === 'student' ? 'bg-sky-100 text-sky-800' : t.reporter_role === 'admin' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}">
-            ${t.reporter_role === 'student' ? 'นักเรียน' : t.reporter_role === 'admin' ? 'Admin' : 'คุณครู'}
-          </span>
-        </div>
+        <div class="font-semibold text-slate-900">${escapeHtml(t.reporter_name)}</div>
         <div class="text-xs text-slate-500">${escapeHtml(t.reporter_department || t.reporter_email)}</div>
       </td>
       <td class="py-3.5 px-4 align-top">
