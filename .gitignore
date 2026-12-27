@@ -1,0 +1,7 @@
+node_modules/
+school_fondue.db
+school_fondue.db-wal
+school_fondue.db-shm
+uploads/*
+!uploads/.gitkeep
+.env
