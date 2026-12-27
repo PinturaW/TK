@@ -9,12 +9,6 @@ const STATUS_BADGE = {
   'ไม่สามารถดำเนินการได้': 'bg-rose-100 text-rose-800 border-rose-200',
 };
 
-const URGENCY_BADGE = {
-  'ปกติ': 'bg-slate-100 text-slate-700',
-  'ด่วน': 'bg-orange-100 text-orange-800',
-  'ด่วนมาก': 'bg-rose-100 text-rose-800 font-semibold',
-};
-
 // --- Helpers ---
 function $(id) {
   return document.getElementById(id);
@@ -249,7 +243,6 @@ $('report-form').addEventListener('submit', async (e) => {
   formData.append('floor', $('rep-floor').value);
   formData.append('room_number', $('rep-room').value);
   formData.append('title', $('rep-title').value);
-  formData.append('urgency', $('rep-urgency').value);
   formData.append('description', $('rep-desc').value);
   if ($('rep-photo').files[0]) {
     formData.append('photo', $('rep-photo').files[0]);
@@ -399,7 +392,6 @@ function renderAdminTable(tickets) {
       <td class="py-3.5 px-4 align-top max-w-xs">
         <div class="flex items-center gap-1.5 mb-1">
           <span class="px-2 py-0.5 text-xs bg-slate-100 text-slate-700 rounded-md">${escapeHtml(t.category)}</span>
-          <span class="px-2 py-0.5 text-xs rounded-md ${URGENCY_BADGE[t.urgency] || ''}">${escapeHtml(t.urgency)}</span>
         </div>
         <div class="font-medium text-slate-900 truncate">${escapeHtml(t.title)}</div>
       </td>
@@ -442,7 +434,6 @@ window.openTicketModal = async function (ticketId) {
     $('modal-building').textContent = ticket.building;
     $('modal-room').textContent = `${ticket.room_number} ${ticket.floor ? `(${ticket.floor})` : ''}`;
     $('modal-category').textContent = ticket.category;
-    $('modal-urgency').textContent = ticket.urgency;
     $('modal-desc').textContent = ticket.description;
 
     if (ticket.photo_url) {
