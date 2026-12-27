@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const fs = require('node:fs');
 const { db, hashPassword, verifyPassword } = require('./db');
+const { sendNewTicketNotification } = require('./mailer');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -208,7 +209,7 @@ app.get('/api/tickets', requireAuth, (req, res) => {
   res.json({ tickets });
 });
 
-app.post('/api/tickets', requireAuth, upload.single('photo'), (req, res) => {
+app.post('/api/tickets', requireAuth, upload.single('photo'), async (req, res) => {
   const { category, building, floor, room_number, title, description, urgency } = req.body || {};
   if (!category || !building || !room_number || !title || !description) {
     return res.status(400).json({
@@ -259,6 +260,14 @@ app.post('/api/tickets', requireAuth, upload.single('photo'), (req, res) => {
        FROM tickets t JOIN users u ON t.reporter_id = u.id WHERE t.id = ?`
     )
     .get(ticketId);
+
+  // Send email notification (await before responding so Vercel serverless doesn't cut off early)
+  try {
+    const adminEmails = db.prepare("SELECT email FROM users WHERE role = 'admin'").all().map((r) => r.email);
+    await sendNewTicketNotification(created, adminEmails);
+  } catch (mailErr) {
+    console.error('[Mailer] Failed to send notification:', mailErr.message);
+  }
 
   res.status(201).json({ ticket: created });
 });
